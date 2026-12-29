@@ -1,26 +1,152 @@
 @import "tailwindcss";
 
-:root {
-  --background: #ffffff;
-  --foreground: #171717;
+/*
+ * LUVIA design tokens.
+ * Single source of truth for the web UI. The game engine mirrors these
+ * values in lib/game/palette.ts — keep them in sync (see docs/BRAND_GUIDELINES.md).
+ */
+
+:root,
+[data-theme="light"] {
+  /* Brand palette */
+  --brand-blush: #f2a7bb;
+  --brand-blush-deep: #dd7f9c;
+  --brand-lavender: #c9b6e4;
+  --brand-lavender-deep: #9d84c9;
+  --brand-cream: #fff6ec;
+  --brand-peach: #ffb37a;
+  --brand-peach-deep: #f08a4b;
+  --brand-blue: #a9cdec;
+  --brand-sage: #a8c3a0;
+  --brand-butter: #f6dfa8;
+  --brand-cocoa: #7a5c50;
+
+  /* Semantic tokens — light */
+  --bg: #fff6ec;
+  --surface: #fffdf8;
+  --surface-raised: #ffffff;
+  --primary: #dd7f9c;
+  --primary-soft: #f7d9e2;
+  --secondary: #9d84c9;
+  --secondary-soft: #e8ddf5;
+  --accent: #f08a4b;
+  --accent-soft: #ffe4c9;
+  --text: #4a3b47;
+  --text-muted: #8f7b88;
+  --border: #f0ddE6;
+  --shadow-color: rgba(122, 92, 110, 0.16);
+
+  /* Game environment lighting — day */
+  --env-light: #fff3dd;
+  --env-tint: #ffffff;
+  --env-shadow: #cbb7c9;
+}
+
+[data-theme="dark"] {
+  --bg: #241e2e;
+  --surface: #2e2740;
+  --surface-raised: #382f4c;
+  --primary: #f0a8c0;
+  --primary-soft: #4a3550;
+  --secondary: #b9a6dc;
+  --secondary-soft: #3c3354;
+  --accent: #ffb37a;
+  --accent-soft: #4f3d33;
+  --text: #f2eaf2;
+  --text-muted: #ab9dbd;
+  --border: #453b5c;
+  --shadow-color: rgba(0, 0, 0, 0.4);
+
+  --env-light: #d9c8f0;
+  --env-tint: #cfc2e8;
+  --env-shadow: #241f33;
+}
+
+[data-theme="night"] {
+  --bg: #171426;
+  --surface: #1f1a33;
+  --surface-raised: #282140;
+  --primary: #f2b8cf;
+  --primary-soft: #3a2c48;
+  --secondary: #a795d8;
+  --secondary-soft: #322a4d;
+  --accent: #ffd08f;
+  --accent-soft: #423724;
+  --text: #efe9f7;
+  --text-muted: #9d92b8;
+  --border: #352d52;
+  --shadow-color: rgba(8, 5, 20, 0.55);
+
+  --env-light: #8f86c9;
+  --env-tint: #6f63a8;
+  --env-shadow: #141126;
 }
 
 @theme inline {
-  --color-background: var(--background);
-  --color-foreground: var(--foreground);
-  --font-sans: var(--font-geist-sans);
-  --font-mono: var(--font-geist-mono);
-}
-
-@media (prefers-color-scheme: dark) {
-  :root {
-    --background: #0a0a0a;
-    --foreground: #ededed;
-  }
+  --color-bg: var(--bg);
+  --color-surface: var(--surface);
+  --color-surface-raised: var(--surface-raised);
+  --color-primary: var(--primary);
+  --color-primary-soft: var(--primary-soft);
+  --color-secondary: var(--secondary);
+  --color-secondary-soft: var(--secondary-soft);
+  --color-accent: var(--accent);
+  --color-accent-soft: var(--accent-soft);
+  --color-text: var(--text);
+  --color-muted: var(--text-muted);
+  --color-border: var(--border);
+  --color-brand-blush: var(--brand-blush);
+  --color-brand-blush-deep: var(--brand-blush-deep);
+  --color-brand-lavender: var(--brand-lavender);
+  --color-brand-lavender-deep: var(--brand-lavender-deep);
+  --color-brand-cream: var(--brand-cream);
+  --color-brand-peach: var(--brand-peach);
+  --color-brand-peach-deep: var(--brand-peach-deep);
+  --color-brand-blue: var(--brand-blue);
+  --color-brand-sage: var(--brand-sage);
+  --color-brand-butter: var(--brand-butter);
+  --color-brand-cocoa: var(--brand-cocoa);
+  --font-display: var(--font-comfortaa), ui-rounded, "Segoe UI", sans-serif;
+  --font-body: var(--font-nunito), ui-rounded, "Segoe UI", sans-serif;
+  --shadow-luvia: 0 10px 30px var(--shadow-color);
+  --shadow-luvia-sm: 0 4px 14px var(--shadow-color);
 }
 
 body {
-  background: var(--background);
-  color: var(--foreground);
-  font-family: Arial, Helvetica, sans-serif;
+  background: var(--bg);
+  color: var(--text);
+  font-family: var(--font-body);
+}
+
+.font-display {
+  font-family: var(--font-display);
+}
+
+/* Gentle floating animation used on brand marks / loading screen */
+@keyframes luvia-float {
+  0%,
+  100% {
+    transform: translateY(0);
+  }
+  50% {
+    transform: translateY(-8px);
+  }
+}
+
+.animate-luvia-float {
+  animation: luvia-float 3.2s ease-in-out infinite;
+}
+
+@keyframes luvia-pulse-soft {
+  0%,
+  100% {
+    opacity: 0.65;
+  }
+  50% {
+    opacity: 1;
+  }
+}
+
+.animate-luvia-pulse {
+  animation: luvia-pulse-soft 2.4s ease-in-out infinite;
 }
