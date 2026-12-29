@@ -41,7 +41,9 @@ const stamp = Date.now().toString(36);
 // Preflight: is the luvia schema exposed + migrated?
 {
   const probe = createClient(SUPABASE_URL, ANON, { db: { schema: SCHEMA }, auth: { persistSession: false } });
-  const { error } = await probe.from("profiles").select("id").limit(1);
+  // furniture_catalog is the only table granted to `anon` — probing it with
+  // the unauthed client verifies schema exposure without needing a session.
+  const { error } = await probe.from("furniture_catalog").select("key").limit(1);
   if (error) {
     console.error(`\nBLOCKED: cannot reach schema "${SCHEMA}": ${error.message}\n`);
     console.error("Required Supabase setup (one-time):");

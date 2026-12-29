@@ -2,14 +2,13 @@
 -- transactional world bootstrap, presence timestamps.
 --
 -- Security model notes:
---  * Invite codes are stored as SHA-256 hashes (pgcrypto). The plaintext
---    code is returned exactly once by luvia.create_invite().
+--  * Invite codes are stored as SHA-256 hashes using the core sha256()
+--    function (no extension needed). The plaintext code is returned
+--    exactly once by luvia.create_invite().
 --  * couple_members / couples direct INSERT is locked down (check false);
 --    membership changes happen ONLY through the security-definer RPCs
 --    below, which run as the table owner and bypass RLS.
 --  * World bootstrap is a single plpgsql function → atomic + idempotent.
-
-create extension if not exists pgcrypto;
 
 -- ---------------------------------------------------------------------------
 -- profiles additions
@@ -147,7 +146,7 @@ begin
   insert into luvia.couple_invites (couple_id, code_hash, expires_at, created_by)
   values (
     v_couple,
-    encode(digest(upper(v_code), 'sha256'), 'hex'),
+    encode(sha256(convert_to(upper(v_code), 'UTF8')), 'hex'),
     now() + interval '72 hours',
     auth.uid()
   );
@@ -173,7 +172,7 @@ security definer
 set search_path = luvia, public
 as $$
 declare
-  v_hash text := encode(digest(upper(trim(p_code)), 'sha256'), 'hex');
+  v_hash text := encode(sha256(convert_to(upper(trim(p_code)), 'UTF8')), 'hex');
   v_invite luvia.couple_invites%rowtype;
 begin
   if auth.uid() is null then
@@ -211,7 +210,7 @@ security definer
 set search_path = luvia, public
 as $$
 declare
-  v_hash text := encode(digest(upper(trim(p_code)), 'sha256'), 'hex');
+  v_hash text := encode(sha256(convert_to(upper(trim(p_code)), 'UTF8')), 'hex');
   v_invite luvia.couple_invites%rowtype;
   v_members int;
 begin
@@ -276,7 +275,7 @@ security definer
 set search_path = luvia, public
 as $$
 declare
-  v_hash text := encode(digest(upper(trim(p_code)), 'sha256'), 'hex');
+  v_hash text := encode(sha256(convert_to(upper(trim(p_code)), 'UTF8')), 'hex');
 begin
   update luvia.couple_invites
   set status = 'declined'
