@@ -28,6 +28,9 @@ export default function PlayPage() {
   const [isGuest, setIsGuest] = useState(false);
   const [dbCharacter, setDbCharacter] = useState<CharacterDraft | null>(null);
   const [partnerOnline, setPartnerOnline] = useState<boolean | null>(null);
+  // null = still checking; true/false = DB character row exists for this user.
+  const [hasDbCharacter, setHasDbCharacter] = useState<boolean | null>(null);
+  const completeOnboarding = useAppStore((s) => s.completeOnboarding);
 
   const coupleState = useCouple();
 
@@ -48,17 +51,34 @@ export default function PlayPage() {
   const uid = session?.user?.id ?? null;
   const isRealUser = !!uid && !isGuest;
 
+  // A persisted characters row means onboarding already happened — the
+  // local `onboarded` flag alone is not authoritative (fresh devices,
+  // cleared storage, or accounts provisioned outside the UI).
+  useEffect(() => {
+    if (!uid || isGuest) return;
+    const supabase = getSupabaseBrowser();
+    void supabase
+      .from("characters")
+      .select("id")
+      .eq("profile_id", uid)
+      .limit(1)
+      .then(({ data, error }: { data: { id: string }[] | null; error: unknown }) => {
+        if (!error) setHasDbCharacter((data?.length ?? 0) > 0);
+      });
+  }, [uid, isGuest]);
+
   // First-time players get routed through onboarding, then couple setup.
   useEffect(() => {
     if (!authChecked || !session?.user || isGuest) return;
-    if (!onboarded) {
-      router.replace("/onboarding");
+    if (!onboarded && hasDbCharacter !== true) {
+      if (hasDbCharacter === false) router.replace("/onboarding");
       return;
     }
+    if (!onboarded) completeOnboarding();
     if (!coupleState.loading && coupleState.isComplete === false) {
       router.replace("/couple");
     }
-  }, [authChecked, session, isGuest, onboarded, coupleState.loading, coupleState.isComplete, router]);
+  }, [authChecked, session, isGuest, onboarded, hasDbCharacter, completeOnboarding, coupleState.loading, coupleState.isComplete, router]);
 
   // Load the persisted character once the couple world exists.
   useEffect(() => {

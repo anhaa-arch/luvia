@@ -193,9 +193,10 @@ check("C cannot self-join couple_members", !!memErr, memErr?.message ?? "insert 
 const { data: aChar } = await A.client.from("characters").select("id").eq("couple_id", coupleId).limit(1).maybeSingle();
 if (aChar) {
   const { error: updErr } = await C.client.from("characters").update({ name: "hacked" }).eq("id", aChar.id);
-  check("C character update blocked or filtered", !!updErr, updErr?.message ?? "no error (RLS may silently filter)");
+  // RLS silently filters unauthorized UPDATEs (200 + 0 rows) rather than
+  // erroring — the security property is that the row is unchanged.
   const { data: checkChar } = await A.client.from("characters").select("name").eq("id", aChar.id).single();
-  check("character name unchanged", checkChar?.name !== "hacked", checkChar?.name);
+  check("C character update has no effect", checkChar?.name !== "hacked", updErr?.message ?? checkChar?.name);
 } else {
   check("character row exists for negative test", false, "no character found");
 }

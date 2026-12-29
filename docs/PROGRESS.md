@@ -46,9 +46,9 @@ Awaiting approval → Phase 01 (couple invites, character persistence, world boo
 
 ---
 
-## Phase 01 — Couple World, Invitations & Persistent Characters — CODE COMPLETE, BLOCKED ON SUPABASE CONFIG ⏳
+## Phase 01 — Couple World, Invitations & Persistent Characters — COMPLETE ✅
 
-**Date:** 2026-12-29 · **Repo:** `C:\luvia`
+**Date:** 2026-12-29 · **Repo:** `C:\luvia` · **Supabase:** dedicated project `pszzkygmidcfbeypjmbg` (migrations applied, `luvia` schema exposed)
 
 ### Delivered
 
@@ -59,28 +59,24 @@ Awaiting approval → Phase 01 (couple invites, character persistence, world boo
 - **Routing guards** — `/play` redirects to `/couple` when no couple; guest peek retained for no-session.
 - **Tests** — `scripts/verify-multiplayer.mjs` (two real users, RLS negative tests), `tests/e2e/multiplayer.spec.ts` (two-browser spec, gated on env), smoke spec updated.
 
-### Verification results
+### Verification results — ALL REAL, TWO-USER TESTS PASS
 
 | Check | Result |
 |---|---|
-| `tsc --noEmit` | ✅ clean |
-| `eslint` | ✅ clean |
-| `vitest` | ✅ 11/11 |
-| `playwright test` | ✅ 6 passed, 1 skipped (multiplayer spec self-skips without schema) |
-| Real multiplayer (2 users) | ⛔ BLOCKED — see below |
+| `tsc --noEmit` / `eslint` / `vitest` | ✅ clean / clean / 11-11 |
+| `scripts/verify-multiplayer.mjs` (3 real users) | ✅ **29/29** — invite gen, preview, accept, world bootstrap (idempotent), character+appearance+positions persisted, invite abuse rejected, RLS isolation verified |
+| `playwright multiplayer.spec.ts` (2 real browsers, real Realtime) | ✅ both clients see remote actor (`remoteCount>0`), movement sync, zero page errors |
+| `playwright` full suite | ✅ 6 passed + multiplayer spec (run gated with `LUVIA_E2E=1`) |
+| Screenshots | `docs/screenshots/multiplayer-player-{a,b}.png` — both players in shared world |
 
-### BLOCKER — manual Supabase steps required
+### Fixes made during verification
 
-PostgREST returns `Invalid schema: luvia`. Before real-multiplayer verification can run, you must:
+- `0001_core.sql`: helper functions moved after `couple_members` (SQL-function bodies validate at creation → was 42P01).
+- `0004_couples.sql`: invite hashing switched from pgcrypto `digest()` to core `sha256()` (extension lives outside function `search_path`); made fully rerunnable (`drop policy if exists` before every `create policy`, `if not exists` on table/index, guarded publication adds).
+- `app/play/page.tsx`: onboarding guard now treats a persisted `characters` row as onboarded — local flag alone wrongly re-onboarded users on fresh devices.
+- `scripts/verify-multiplayer.mjs`: preflight probes `furniture_catalog` (anon-granted) instead of `profiles`; RLS silent-filter update check corrected.
 
-1. Supabase Dashboard → SQL Editor → apply migrations `supabase/migrations/0001_core.sql` through `0004_couples.sql` (in order).
-2. Dashboard → Settings → API → **Exposed schemas** → add `luvia` → save, then reload PostgREST (or wait ~1 min).
-3. Realtime: ensure `luvia` schema tables are in the realtime publication (migration 0003 handles this if applied to the `luvia` schema).
+### Environment notes
 
-After that, run `node scripts/verify-multiplayer.mjs` and `npx playwright test tests/e2e/multiplayer.spec.ts` with `LUVIA_E2E_REAL=1` to verify two-player sync for real.
-
-### Notes
-
-- All client `.schema()` calls removed — browser client already scopes to `luvia` via `db.schema`; `.schema().channel()` does not exist on the returned object (was crashing `useCouple`).
-- Position persistence and room-change writes go through RLS + ownership checks; client never sends couple IDs for authorization.
-- Hydration `caret-color` warnings on inputs remain cosmetic.
+- **Project change:** LUVIA now uses its own Supabase project `pszzkygmidcfbeypjmbg` (publishable/secret API keys in `.env.local`), not the shared otgulla-hug project. Migrations 0001–0004 applied; `luvia` added to exposed schemas.
+- New test users are created per run (`luvia-verify-*@luvia-test.dev`) — they persist in the project; harmless test data.
