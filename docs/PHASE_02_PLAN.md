@@ -44,14 +44,18 @@ RLS review for new write paths. All migrations stay rerunnable
   current plan keeps item keys in a zod-validated TS catalog
   (`lib/game/items/catalog.ts`) mirroring the furniture pattern; revisit if
   Phase 03 needs DB-driven items.
-- RLS: `furniture_placements` already has member-all policy (0003) — verify it
-  permits both members to insert/update/delete (it does: `for all … is_my_couple`).
-  `inventory_items` same. No new policies expected; audit only.
-- Optional RPC `place_furniture(room_id, catalog_key, x, y, flip_x)` —
-  **decision point:** direct table writes are already RLS-safe (member-only,
-  room-ownership implied via join policy). An RPC adds footprint validation
-  server-side; plan starts with client validation + RLS, RPC only if review
-  finds a gap. Flagged for approval.
+- **RPCs (now required by server-side validation rules):**
+  - `add_inventory_item(p_item_key text, p_qty int default 1)` — atomic
+    upsert (`insert … on conflict (inventory_id,item_key) do update set
+    quantity = quantity + excluded.quantity`), member-only.
+  - `place_furniture(p_room_id uuid, p_catalog_key text, p_x numeric,
+    p_y numeric, p_flip_x boolean default false)` — validates membership,
+    room→world→couple ownership, catalog key exists, footprint inside
+    walkBounds, no overlap with existing `blocking` placements; inserts row.
+  - `remove_furniture(p_placement_id uuid)` — membership + couple check.
+  - `send_gift(...)` / `send_letter(...)` — membership + length checks +
+    status transitions, callable by either member.
+- RLS audit: existing member-all policies remain; RPCs are additive.
 
 ---
 
@@ -95,8 +99,10 @@ RLS review for new write paths. All migrations stay rerunnable
   `Del`/right-click to pick up own placements.
 - Validation client-side: inside walkBounds, no overlap with `blocking`
   furniture, catalog `default_layer` respected.
-- Persist via `furniture_placements` insert/delete; realtime
+- Persist via `place_furniture` / `remove_furniture` RPCs (server-side
+  boundary + footprint + ownership validation); realtime
   `postgres_changes` → partner's client re-renders room furniture live.
+  Client-side ghost/overlap checks remain as UX feedback only.
 - RoomScene: placements become engine-driven (merge `rooms.config.furniture`
   seed + DB placements, DB wins on `placement_id` match).
 - **Tests:** vitest placement validation; e2e two-browser placement sync.
@@ -138,6 +144,45 @@ RLS review for new write paths. All migrations stay rerunnable
 - **Tests:** the spec above + verify-script additions.
 
 ---
+
+## 3b. Cross-cutting requirements (approved adjustments — apply to EVERY milestone)
+
+### Data integrity
+- Prevent duplicate inventory increments and gift deliveries.
+- Use atomic database operations (upsert/`ON CONFLICT`, security-definer RPCs
+  with row locks) wherever a read-modify-write race is possible.
+- Make critical actions idempotent (safe to retry / double-submit).
+- Add tests for duplicate requests and concurrent updates.
+
+### Server-side validation
+- Furniture placement is NOT validated client-side only: room boundaries,
+  footprint overlap, couple membership, and ownership are re-checked in a
+  security-definer RPC (`place_furniture` / `remove_furniture`) inside
+  migration 0005. Client validation becomes UX-only.
+- Inventory writes go through `add_inventory_item` RPC (member-only,
+  couple-scoped) — no direct client writes to `inventory_items`.
+- Gift/letter sends validated server-side (membership, field lengths,
+  status transitions) via RPCs where the table policy alone is insufficient.
+
+### Realtime recovery
+- After reconnect, clients reconcile local state against authoritative DB
+  rows (full refetch of placements/inventory/letters on channel rejoin).
+- Handle duplicate, delayed, and out-of-order broadcasts: dedupe by row
+  `id`+`updated_at`, ignore events older than last-applied timestamp.
+- Optimistic UI must never permanently diverge: every optimistic change is
+  either confirmed by a DB event or rolled back on error/timeout.
+
+### Security
+- Extend `verify-multiplayer.mjs` (or a new script) with cross-couple
+  rejection tests for inventory, gifts, letters, and furniture placements.
+- Strict RLS preserved; new RPCs are `security definer` + `set search_path`
+  + explicit membership checks. Service-role key stays server-side only.
+
+### Mobile UX
+- All HUD panels (inventory, gifts, letters, placement bar) are responsive —
+  bottom-sheet style on small screens, side panel on desktop.
+- Panels never block movement controls: non-modal, dismissible, canvas
+  stays interactive outside the panel bounds.
 
 ## 4. UI changes summary
 
@@ -187,6 +232,8 @@ RLS review for new write paths. All migrations stay rerunnable
 ## 8. Proposed milestone order & commits
 
 M0 → M1 → M2 → M3 → M4 → M5 → M6, one commit per milestone (migration 0005
-lands with whichever milestone first needs it — likely M1 for inventory writes,
-M3 for placements publication). Each milestone ends green on unit tests;
-multiplayer e2e gates at M2, M3, M4, M5, M6.
+lands with M1 — it carries the realtime adds + `add_inventory_item` RPC;
+furniture/gift/letter RPCs are added to 0005 in M3–M5 as `create or
+replace` appends or a `0006`/`0007` migration, keeping each backward-
+compatible). Each milestone ends green on unit tests; multiplayer e2e gates
+at M2, M3, M4, M5, M6. PROGRESS.md updated after every milestone.
