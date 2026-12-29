@@ -26,7 +26,7 @@ alter table luvia.profiles
 -- security-definer RPCs can write.
 -- ---------------------------------------------------------------------------
 
-create table luvia.couple_invites (
+create table if not exists luvia.couple_invites (
   id           uuid primary key default gen_random_uuid(),
   couple_id    uuid not null references luvia.couples (id) on delete cascade,
   code_hash    text not null unique,
@@ -39,10 +39,11 @@ create table luvia.couple_invites (
   created_at   timestamptz not null default now()
 );
 
-create index couple_invites_couple_idx on luvia.couple_invites (couple_id, status);
+create index if not exists couple_invites_couple_idx on luvia.couple_invites (couple_id, status);
 
 alter table luvia.couple_invites enable row level security;
 
+drop policy if exists couple_invites_select_member on luvia.couple_invites;
 create policy couple_invites_select_member on luvia.couple_invites
   for select to authenticated
   using (luvia.is_my_couple(couple_id));
@@ -440,10 +441,20 @@ $$;
 
 -- Membership changes must stream so both clients see join/leave instantly.
 do $$
+declare
+  v_table text;
 begin
   if exists (select 1 from pg_publication where pubname = 'supabase_realtime') then
-    alter publication supabase_realtime add table luvia.couple_members;
-    alter publication supabase_realtime add table luvia.characters;
+    foreach v_table in array array['couple_members', 'characters'] loop
+      if not exists (
+        select 1 from pg_publication_tables
+        where pubname = 'supabase_realtime'
+          and schemaname = 'luvia'
+          and tablename = v_table
+      ) then
+        execute format('alter publication supabase_realtime add table luvia.%I', v_table);
+      end if;
+    end loop;
   end if;
 end $$;
 

@@ -9,49 +9,6 @@
 create schema if not exists luvia;
 
 -- ---------------------------------------------------------------------------
--- Helper functions (SECURITY DEFINER so policies can check membership
--- without exposing the tables recursively).
--- ---------------------------------------------------------------------------
-
--- Ids of every couple the current user belongs to.
-create or replace function luvia.my_couple_ids()
-returns setof uuid
-language sql
-stable
-security definer
-set search_path = luvia, public
-as $$
-  select couple_id from luvia.couple_members where profile_id = auth.uid();
-$$;
-
--- True when the given couple is one of mine.
-create or replace function luvia.is_my_couple(target uuid)
-returns boolean
-language sql
-stable
-security definer
-set search_path = luvia, public
-as $$
-  select exists (
-    select 1 from luvia.couple_members
-    where couple_id = target and profile_id = auth.uid()
-  );
-$$;
-
--- The couple id shared by exactly two members, if the caller is in one.
-create or replace function luvia.my_primary_couple()
-returns uuid
-language sql
-stable
-security definer
-set search_path = luvia, public
-as $$
-  select couple_id from luvia.couple_members
-  where profile_id = auth.uid()
-  limit 1;
-$$;
-
--- ---------------------------------------------------------------------------
 -- profiles — one row per auth user. id == auth.users.id for simplicity.
 -- ---------------------------------------------------------------------------
 
@@ -179,3 +136,48 @@ create table luvia.room_objects (
 );
 
 create index room_objects_room_idx on luvia.room_objects (room_id);
+
+-- ---------------------------------------------------------------------------
+-- Helper functions (SECURITY DEFINER so policies can check membership
+-- without exposing the tables recursively). Defined LAST: SQL-language
+-- function bodies are validated at creation time, so luvia.couple_members
+-- must already exist.
+-- ---------------------------------------------------------------------------
+
+-- Ids of every couple the current user belongs to.
+create or replace function luvia.my_couple_ids()
+returns setof uuid
+language sql
+stable
+security definer
+set search_path = luvia, public
+as $$
+  select couple_id from luvia.couple_members where profile_id = auth.uid();
+$$;
+
+-- True when the given couple is one of mine.
+create or replace function luvia.is_my_couple(target uuid)
+returns boolean
+language sql
+stable
+security definer
+set search_path = luvia, public
+as $$
+  select exists (
+    select 1 from luvia.couple_members
+    where couple_id = target and profile_id = auth.uid()
+  );
+$$;
+
+-- The couple id shared by exactly two members, if the caller is in one.
+create or replace function luvia.my_primary_couple()
+returns uuid
+language sql
+stable
+security definer
+set search_path = luvia, public
+as $$
+  select couple_id from luvia.couple_members
+  where profile_id = auth.uid()
+  limit 1;
+$$;

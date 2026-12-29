@@ -312,12 +312,22 @@ create policy game_sessions_own on luvia.game_sessions
 -- ---------------------------------------------------------------------------
 
 do $$
+declare
+  v_table text;
 begin
   if exists (select 1 from pg_publication where pubname = 'supabase_realtime') then
-    alter publication supabase_realtime add table luvia.character_positions;
-    alter publication supabase_realtime add table luvia.letters;
-    alter publication supabase_realtime add table luvia.gifts;
-    alter publication supabase_realtime add table luvia.shared_activities;
-    alter publication supabase_realtime add table luvia.memories;
+    foreach v_table in array array[
+      'character_positions', 'letters', 'gifts',
+      'shared_activities', 'memories'
+    ] loop
+      if not exists (
+        select 1 from pg_publication_tables
+        where pubname = 'supabase_realtime'
+          and schemaname = 'luvia'
+          and tablename = v_table
+      ) then
+        execute format('alter publication supabase_realtime add table luvia.%I', v_table);
+      end if;
+    end loop;
   end if;
 end $$;
