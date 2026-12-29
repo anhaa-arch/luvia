@@ -55,11 +55,13 @@ grant select, insert, update, delete on luvia.couple_invites to service_role;
 -- ---------------------------------------------------------------------------
 
 drop policy if exists couple_members_insert_self on luvia.couple_members;
+drop policy if exists couple_members_insert_denied on luvia.couple_members;
 create policy couple_members_insert_denied on luvia.couple_members
   for insert to authenticated
   with check (false);
 
 drop policy if exists couples_insert_auth on luvia.couples;
+drop policy if exists couples_insert_denied on luvia.couples;
 create policy couples_insert_denied on luvia.couples
   for insert to authenticated
   with check (false);
