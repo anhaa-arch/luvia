@@ -4,7 +4,7 @@ Postgres via Supabase. **All tables live in the dedicated `luvia` schema** so LU
 
 ## Setup requirements
 
-1. Apply migrations in order: `supabase/migrations/0001_core.sql` → `0002_social.sql` → `0003_rls_realtime.sql`
+1. Apply migrations in order: `supabase/migrations/0001_core.sql` → `0002_social.sql` → `0003_rls_realtime.sql` → `0004_couples.sql`
    (Supabase CLI `supabase db push`, or paste into the SQL editor).
 2. **Exposed schemas:** add `luvia` to the project's PostgREST exposed schemas
    (Dashboard → Project Settings → API → "Exposed schemas"), then reload
@@ -58,7 +58,7 @@ Note: position *movement* uses Supabase **broadcast channels** (`luvia:room:{key
 
 ## Future dependencies (documented, not built)
 
-- `couple_members.role` currently `'initiator'|'partner'` — Phase 02 invite flow needs invite tokens (`couple_invites` table).
+- ~~`couple_invites` table~~ — **built in Phase 01** (`0004_couples.sql`): unique codes, expiry, single-use, plus `character_drafts` and transactional bootstrap RPCs (`create_couple`, `create_invite`, `preview_invite`, `accept_invite`).
 - `memories.media_key` → Supabase Storage bucket `luvia-media` (private, couple-scoped RLS on storage.objects — separate migration).
 - `letters.delivered_at` — mailbox delivery may become a scheduled job.
 - Mini-game definitions → `game_definitions` catalog table (Phase 03).

@@ -8,7 +8,8 @@ import { getSupabaseBrowser } from "@/lib/supabase/client";
 import { GameViewport } from "@/components/game/GameViewport";
 import { BrandMark } from "@/components/brand/Logo";
 import { useAppStore } from "@/lib/stores/appStore";
-import type { CharacterDraft } from "@/lib/schemas/character";
+import { useCouple } from "@/lib/hooks/useCouple";
+import { characterDraftSchema, type CharacterDraft } from "@/lib/schemas/character";
 
 const GUEST_DRAFT: CharacterDraft = {
   name: "Visitor",
@@ -24,6 +25,11 @@ export default function PlayPage() {
   const onboarded = useAppStore((s) => s.onboarded);
   const [session, setSession] = useState<Session | null>(null);
   const [authChecked, setAuthChecked] = useState(false);
+  const [isGuest, setIsGuest] = useState(false);
+  const [dbCharacter, setDbCharacter] = useState<CharacterDraft | null>(null);
+  const [partnerOnline, setPartnerOnline] = useState<boolean | null>(null);
+
+  const coupleState = useCouple();
 
   useEffect(() => {
     const supabase = getSupabaseBrowser();
@@ -39,15 +45,50 @@ export default function PlayPage() {
     return () => subscription.unsubscribe();
   }, []);
 
-  // First-time players get routed through onboarding. Guest sessions
-  // (no user) skip this — they keep the default visitor appearance.
-  useEffect(() => {
-    if (authChecked && session?.user && !onboarded) {
-      router.replace("/onboarding");
-    }
-  }, [authChecked, session, onboarded, router]);
+  const uid = session?.user?.id ?? null;
+  const isRealUser = !!uid && !isGuest;
 
-  if (!authChecked) {
+  // First-time players get routed through onboarding, then couple setup.
+  useEffect(() => {
+    if (!authChecked || !session?.user || isGuest) return;
+    if (!onboarded) {
+      router.replace("/onboarding");
+      return;
+    }
+    if (!coupleState.loading && coupleState.isComplete === false) {
+      router.replace("/couple");
+    }
+  }, [authChecked, session, isGuest, onboarded, coupleState.loading, coupleState.isComplete, router]);
+
+  // Load the persisted character once the couple world exists.
+  useEffect(() => {
+    if (!isRealUser || !coupleState.isComplete) return;
+    const supabase = getSupabaseBrowser();
+    void (async () => {
+      const { data: char } = await supabase
+        .from("characters")
+        .select("id, name")
+        .eq("profile_id", uid)
+        .maybeSingle();
+      if (!char) return;
+      const { data: app } = await supabase
+        .from("character_appearance")
+        .select("skin_tone, hair_style, hair_color, outfit_color")
+        .eq("character_id", char.id)
+        .maybeSingle();
+      const draft = {
+        name: char.name as string,
+        skinTone: app?.skin_tone ?? "peach",
+        hairStyle: app?.hair_style ?? "bob",
+        hairColor: app?.hair_color ?? "espresso",
+        outfitColor: app?.outfit_color ?? "blush",
+      };
+      const parsed = characterDraftSchema.safeParse(draft);
+      if (parsed.success) setDbCharacter(parsed.data);
+    })();
+  }, [isRealUser, coupleState.isComplete, uid]);
+
+  if (!authChecked || (isRealUser && coupleState.loading)) {
     return (
       <main className="flex flex-1 items-center justify-center">
         <BrandMark size={64} />
@@ -55,7 +96,7 @@ export default function PlayPage() {
     );
   }
 
-  if (!session) {
+  if (!session && !isGuest) {
     return (
       <main className="flex flex-1 flex-col items-center justify-center gap-6 px-6 text-center">
         <BrandMark size={64} />
@@ -63,7 +104,7 @@ export default function PlayPage() {
           Your world awaits
         </h1>
         <p className="max-w-sm font-body text-muted">
-          Sign in to step inside. You can peek around as a guest first.
+          LUVIA is a home for two. Sign in, or peek around as a guest first.
         </p>
         <div className="flex gap-3">
           <Link
@@ -73,7 +114,7 @@ export default function PlayPage() {
             Sign in
           </Link>
           <button
-            onClick={() => setSession({ user: null } as unknown as Session)}
+            onClick={() => setIsGuest(true)}
             className="rounded-2xl border-2 border-border bg-surface px-6 py-3 font-display font-semibold text-text"
           >
             Peek as guest
@@ -83,7 +124,29 @@ export default function PlayPage() {
     );
   }
 
-  const appearance = characterDraft ?? GUEST_DRAFT;
+  // Real users without a complete couple get redirected above; render a
+  // soft loading state while the router catches up.
+  if (isRealUser && !coupleState.isComplete) {
+    return (
+      <main className="flex flex-1 items-center justify-center">
+        <BrandMark size={64} />
+      </main>
+    );
+  }
+
+  const multiplayer =
+    isRealUser && coupleState.couple
+      ? {
+          coupleId: coupleState.couple.id,
+          actorId: uid!,
+          displayName:
+            coupleState.members.find((m) => m.profile_id === uid)?.display_name ??
+            session?.user?.email ??
+            "Player",
+        }
+      : null;
+
+  const appearance = dbCharacter ?? characterDraft ?? GUEST_DRAFT;
 
   return (
     <main className="mx-auto flex w-full max-w-5xl flex-1 flex-col gap-4 px-4 py-6 sm:px-6">
@@ -95,25 +158,48 @@ export default function PlayPage() {
           </span>
         </Link>
         <div className="flex items-center gap-2">
+          {multiplayer && (
+            <span
+              className={`flex items-center gap-1.5 rounded-full px-3 py-1.5 font-body text-xs font-semibold ${
+                partnerOnline
+                  ? "bg-sage/30 text-[#3f5c3a]"
+                  : "bg-surface text-muted"
+              }`}
+              title={partnerOnline ? "Your person is here" : "Your person is away"}
+            >
+              <span
+                className={`h-2 w-2 rounded-full ${
+                  partnerOnline ? "bg-[#5a8a52]" : "bg-muted/50"
+                }`}
+              />
+              {partnerOnline ? "together" : "apart"}
+            </span>
+          )}
+          <Link
+            href="/couple"
+            className="rounded-full border border-border bg-surface px-4 py-1.5 font-body text-sm font-semibold text-text hover:border-primary"
+          >
+            Our world
+          </Link>
           <Link
             href="/settings"
             className="rounded-full border border-border bg-surface px-4 py-1.5 font-body text-sm font-semibold text-text hover:border-primary"
           >
             Settings
           </Link>
-          <Link
-            href="/onboarding"
-            className="rounded-full bg-primary-soft px-4 py-1.5 font-body text-sm font-semibold text-primary"
-          >
-            Character
-          </Link>
         </div>
       </header>
 
-      <GameViewport appearance={appearance} />
+      <GameViewport
+        appearance={appearance}
+        multiplayer={multiplayer}
+        onPartnerPresence={setPartnerOnline}
+      />
 
       <p className="text-center font-body text-xs text-muted">
-        Phase 00 foundation — one cottage, two rooms, one very patient placeholder art set.
+        {multiplayer
+          ? "Live shared world — your person sees you move in real time."
+          : "Guest mode — sign in with your person to share this world."}
       </p>
     </main>
   );

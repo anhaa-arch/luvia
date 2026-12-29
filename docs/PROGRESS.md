@@ -43,3 +43,44 @@
 ### Next step
 
 Awaiting approval → Phase 01 (couple invites, character persistence, world bootstrap, remote players, first real art pass).
+
+---
+
+## Phase 01 — Couple World, Invitations & Persistent Characters — CODE COMPLETE, BLOCKED ON SUPABASE CONFIG ⏳
+
+**Date:** 2026-12-29 · **Repo:** `C:\luvia`
+
+### Delivered
+
+- **Couple invitations** — migration `0004_couples.sql`: `couple_invites` table (unique codes, expiry, single-use), `character_drafts` for pre-couple onboarding, security-definer RPCs `save_character_draft`, `create_couple`, `create_invite`, `preview_invite`, `accept_invite`. Invite acceptance is transactional: creates couple + both memberships + shared world + cottage rooms + character assignment, idempotent (re-accept returns existing couple). Users cannot join multiple couples (unique membership + RPC guards).
+- **`/couple` page** — create couple, generate/copy invite link + code, join-by-code with preview → accept/decline, pending-invite state, connection status. Realtime subscription on `couple_members` for live status.
+- **Character persistence** — onboarding saves draft via RPC; `/play` loads persisted character (name, appearance, hair, skin, clothing, accessories) + current room + last position from DB. Survives refresh/logout.
+- **Realtime multiplayer** — `remoteStore.ts` (interpolation buffer), rewritten `presence.ts` (heartbeat, online/offline, last-seen, stale-position guard via `last_seen`), `RemoteActorSystem.ts` + `actorVisual.ts` (remote character rendering with correct animations), `NetSyncSystem` broadcasts position/room/anim state throttled, position writes are RPC-guarded (room must belong to the writer's couple). `GameViewport.tsx` is the React↔engine net bridge; `Game.ts`/`RoomScene.ts` wired for remote actors and room transitions.
+- **Routing guards** — `/play` redirects to `/couple` when no couple; guest peek retained for no-session.
+- **Tests** — `scripts/verify-multiplayer.mjs` (two real users, RLS negative tests), `tests/e2e/multiplayer.spec.ts` (two-browser spec, gated on env), smoke spec updated.
+
+### Verification results
+
+| Check | Result |
+|---|---|
+| `tsc --noEmit` | ✅ clean |
+| `eslint` | ✅ clean |
+| `vitest` | ✅ 11/11 |
+| `playwright test` | ✅ 6 passed, 1 skipped (multiplayer spec self-skips without schema) |
+| Real multiplayer (2 users) | ⛔ BLOCKED — see below |
+
+### BLOCKER — manual Supabase steps required
+
+PostgREST returns `Invalid schema: luvia`. Before real-multiplayer verification can run, you must:
+
+1. Supabase Dashboard → SQL Editor → apply migrations `supabase/migrations/0001_core.sql` through `0004_couples.sql` (in order).
+2. Dashboard → Settings → API → **Exposed schemas** → add `luvia` → save, then reload PostgREST (or wait ~1 min).
+3. Realtime: ensure `luvia` schema tables are in the realtime publication (migration 0003 handles this if applied to the `luvia` schema).
+
+After that, run `node scripts/verify-multiplayer.mjs` and `npx playwright test tests/e2e/multiplayer.spec.ts` with `LUVIA_E2E_REAL=1` to verify two-player sync for real.
+
+### Notes
+
+- All client `.schema()` calls removed — browser client already scopes to `luvia` via `db.schema`; `.schema().channel()` does not exist on the returned object (was crashing `useCouple`).
+- Position persistence and room-change writes go through RLS + ownership checks; client never sends couple IDs for authorization.
+- Hydration `caret-color` warnings on inputs remain cosmetic.

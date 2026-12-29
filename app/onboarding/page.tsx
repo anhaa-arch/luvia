@@ -14,6 +14,7 @@ import {
 } from "@/lib/schemas/character";
 import { useAppStore } from "@/lib/stores/appStore";
 import { CHARACTER_COLORS } from "@/lib/game/palette";
+import { saveCharacterDraft } from "@/lib/supabase/rpc";
 
 const DEFAULT_DRAFT: CharacterDraft = {
   name: "",
@@ -80,7 +81,7 @@ export default function OnboardingPage() {
     setDraft((d) => ({ ...d, [key]: value }));
   }
 
-  function begin() {
+  async function begin() {
     const parsed = characterDraftSchema.safeParse(draft);
     if (!parsed.success) {
       setError("Give your character a name (1–20 characters) to begin.");
@@ -88,6 +89,13 @@ export default function OnboardingPage() {
     }
     setCharacterDraft(parsed.data);
     completeOnboarding();
+    // Persist the draft on the profile so world bootstrap can build the
+    // character — best-effort for guests.
+    try {
+      await saveCharacterDraft(parsed.data);
+    } catch {
+      /* guest mode or offline — local draft still applies */
+    }
     router.push("/play");
   }
 

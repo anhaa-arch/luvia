@@ -1,75 +1,168 @@
 "use client";
 
-import { getSupabaseBrowser, SUPABASE_SCHEMA } from "@/lib/supabase/client";
+import { getSupabaseBrowser } from "@/lib/supabase/client";
 import type { PositionUpdate } from "../engine/systems/NetSyncSystem";
+import { upsertRemoteActor, markRemoteInteract } from "./remoteStore";
 
 /**
- * Supabase Realtime presence + position broadcast for a room.
+ * Supabase Realtime wiring for LUVIA multiplayer.
  *
- * Phase 00 status: the channel plumbing is implemented but inert unless
- * Supabase env vars are configured AND the user is authenticated.
- * Remote actors are received here; rendering them is Phase 01 work.
+ * Channel naming is couple-scoped (`luvia:{coupleId}:…`) so room
+ * broadcasts aren't subscribable by guessing a room key. Payloads carry
+ * `coupleId` and are verified client-side — Supabase Realtime broadcast
+ * has no per-channel RLS, so this is defense-in-depth, not authorization.
+ * The authoritative boundary remains Postgres RLS.
+ *
+ * Two channels per session:
+ *  - `luvia:{coupleId}:presence` — always-on partner online/offline.
+ *  - `luvia:{coupleId}:room:{roomKey}` — positions + interact events,
+ *    re-joined on every room change.
  */
-export interface PresenceHooks {
-  onRemotePosition?: (update: PositionUpdate) => void;
-  onPresence?: (metas: Record<string, unknown>[]) => void;
+
+export interface RemotePositionPayload extends PositionUpdate {
+  coupleId: string;
 }
 
-const channels = new Map<string, ReturnType<ReturnType<typeof getSupabaseBrowser>["channel"]>>();
+export interface PresenceMeta {
+  actorId: string;
+  displayName?: string;
+  roomKey?: string;
+  at: number;
+}
 
-export function joinRoomChannel(
-  roomKey: string,
+export interface PresenceHooks {
+  /** partner presence sync — map of presence key → metas */
+  onPresenceSync?: (state: Record<string, PresenceMeta[]>) => void;
+}
+
+export interface RoomChannelHooks {
+  onRemotePosition?: (update: RemotePositionPayload) => void;
+  onRemoteInteract?: (actorId: string, action: string) => void;
+}
+
+const roomChannels = new Map<string, RealtimeChannelLike>();
+let presenceChannel: RealtimeChannelLike | null = null;
+
+// Minimal structural type so we don't fight supabase-js generics.
+interface RealtimeChannelLike {
+  on: (...args: unknown[]) => RealtimeChannelLike;
+  subscribe: (cb?: (status: string) => void) => RealtimeChannelLike;
+  send: (msg: { type: string; event: string; payload: unknown }) => unknown;
+  track: (meta: unknown) => Promise<unknown>;
+  presenceState: () => unknown;
+}
+
+function client() {
+  return getSupabaseBrowser();
+}
+
+/** Couple-wide presence: who is online right now. */
+export function joinCouplePresence(
+  coupleId: string,
   actorId: string,
-  appearance: Record<string, string>,
+  displayName: string,
   hooks: PresenceHooks,
 ): () => void {
-  let supabase;
-  try {
-    supabase = getSupabaseBrowser();
-  } catch {
-    return () => {};
-  }
+  const supabase = client();
 
-  const channelName = `luvia:room:${roomKey}`;
-  const channel = supabase.channel(channelName, {
+  const channel = supabase.channel(`luvia:${coupleId}:presence`, {
     config: { presence: { key: actorId } },
-  });
+  }) as unknown as RealtimeChannelLike;
 
   channel
     .on("presence", { event: "sync" }, () => {
-      hooks.onPresence?.(channel.presenceState());
+      const state = channel.presenceState() as Record<string, PresenceMeta[]>;
+      hooks.onPresenceSync?.(state);
     })
+    .subscribe((status: string) => {
+      if (status === "SUBSCRIBED") {
+        void channel.track({ actorId, displayName, at: Date.now() });
+      }
+    });
+
+  presenceChannel = channel;
+
+  return () => {
+    if (presenceChannel === channel) presenceChannel = null;
+    void supabase.removeChannel(channel as never);
+  };
+}
+
+/** Join (or re-join) the broadcast channel for a room. */
+export function joinRoomChannel(
+  coupleId: string,
+  roomKey: string,
+  actorId: string,
+  appearance: Record<string, string>,
+  hooks: RoomChannelHooks,
+): () => void {
+  const supabase = client();
+  const name = `luvia:${coupleId}:room:${roomKey}`;
+
+  leaveRoomChannel(roomKey);
+
+  const channel = supabase.channel(name, {
+    config: { presence: { key: actorId } },
+  }) as unknown as RealtimeChannelLike;
+
+  channel
     .on("broadcast", { event: "position" }, ({ payload }: { payload: unknown }) => {
-      const update = payload as PositionUpdate;
-      if (update.actorId !== actorId) {
+      const update = payload as RemotePositionPayload;
+      if (
+        update.actorId !== actorId &&
+        update.coupleId === coupleId
+      ) {
+        upsertRemoteActor(update);
         hooks.onRemotePosition?.(update);
+      }
+    })
+    .on("broadcast", { event: "interact" }, ({ payload }: { payload: unknown }) => {
+      const p = payload as { actorId: string; coupleId: string; action: string };
+      if (p.actorId !== actorId && p.coupleId === coupleId) {
+        markRemoteInteract(p.actorId);
+        hooks.onRemoteInteract?.(p.actorId, p.action);
       }
     })
     .subscribe(async (status: string) => {
       if (status === "SUBSCRIBED") {
-        await channel.track({ actorId, appearance, at: Date.now() });
+        await channel.track({ actorId, roomKey, appearance, at: Date.now() });
       }
     });
 
-  channels.set(channelName, channel);
+  roomChannels.set(roomKey, channel);
 
-  return () => {
-    channels.delete(channelName);
-    void supabase.removeChannel(channel);
-  };
+  return () => leaveRoomChannel(roomKey);
 }
 
-export function broadcastPosition(
-  roomKey: string,
-  update: PositionUpdate,
-): void {
-  const channel = channels.get(`luvia:room:${roomKey}`);
+export function leaveRoomChannel(roomKey: string) {
+  const channel = roomChannels.get(roomKey);
+  if (!channel) return;
+  roomChannels.delete(roomKey);
+  void client().removeChannel(channel as never);
+}
+
+export function broadcastPosition(roomKey: string, update: RemotePositionPayload) {
+  const channel = roomChannels.get(roomKey);
+  if (!channel) return;
+  void channel.send({ type: "broadcast", event: "position", payload: update });
+}
+
+export function broadcastInteract(roomKey: string, action: string, actorId: string, coupleId: string) {
+  const channel = roomChannels.get(roomKey);
   if (!channel) return;
   void channel.send({
     type: "broadcast",
-    event: "position",
-    payload: update,
+    event: "interact",
+    payload: { actorId, coupleId, action, at: Date.now() },
   });
 }
 
-export { SUPABASE_SCHEMA };
+export function leaveAllChannels() {
+  for (const key of [...roomChannels.keys()]) leaveRoomChannel(key);
+  if (presenceChannel) {
+    void client().removeChannel(presenceChannel as never);
+    presenceChannel = null;
+  }
+}
+
+export { };

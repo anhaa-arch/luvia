@@ -11,10 +11,13 @@ import { DepthSortSystem } from "../systems/DepthSortSystem";
 import { InteractionSystem, ExitSystem } from "../systems/InteractionSystem";
 import { AmbientSystem } from "../systems/AmbientSystem";
 import { netSync } from "../systems/NetSyncSystem";
+import { RemoteActorSystem } from "../systems/RemoteActorSystem";
+import { createActorVisual } from "../actorVisual";
 
 interface RoomSceneData {
   roomKey?: string;
   appearance?: CharacterDraft;
+  actorId?: string;
   services?: SceneServices;
 }
 
@@ -44,6 +47,8 @@ export class RoomScene extends Phaser.Scene {
   private roomContainer!: Phaser.GameObjects.Container;
   private exitLabelText?: Phaser.GameObjects.Text;
   private lastPosSend = 0;
+  private actorId = "local";
+  private remoteActors: RemoteActorSystem | null = null;
 
   constructor() {
     super("Room");
@@ -51,6 +56,7 @@ export class RoomScene extends Phaser.Scene {
 
   init(data: RoomSceneData) {
     this.services = data.services ?? {};
+    this.actorId = data.actorId ?? "local";
     this.room = getRoom(data.roomKey ?? "cottage.living-room");
     this.player = this.buildPlayer(data.appearance ?? FALLBACK_APPEARANCE);
   }
@@ -105,6 +111,15 @@ export class RoomScene extends Phaser.Scene {
     this.ambient = new AmbientSystem(this);
     this.ambient.setup(this.room.environment, { width, height });
 
+    // Remote couple members (no-op sprites when nobody else is around).
+    this.remoteActors = new RemoteActorSystem(
+      this,
+      this.room.key,
+      this.actorId,
+      (c) => this.depthSort.add(c),
+      (c) => this.depthSort.remove(c),
+    );
+
     this.exitLabelText = this.add
       .text(16, 16, "", {
         fontFamily: "Comfortaa, sans-serif",
@@ -141,6 +156,7 @@ export class RoomScene extends Phaser.Scene {
     this.movement.update(this.player, bounds, dt);
     this.interaction.update();
     this.exit.update();
+    this.remoteActors?.update(dt);
     this.depthSort.update(this.player, this.furniture);
 
     if (this.movement.interactPressed) {
@@ -152,7 +168,7 @@ export class RoomScene extends Phaser.Scene {
     if (now - this.lastPosSend > 100) {
       this.lastPosSend = now;
       netSync.update(now, {
-        actorId: "local",
+        actorId: this.actorId,
         roomKey: this.room.key,
         pos: { ...this.player.pos },
         facing: this.player.facing,
@@ -227,31 +243,11 @@ export class RoomScene extends Phaser.Scene {
   }
 
   private buildPlayer(appearance: CharacterDraft): PlayerActor {
-    const container = this.add.container(0, 0);
-
-    const shadow = this.add.image(0, 0, "char-shadow").setAlpha(0.25);
-    shadow.setScale(0.9, 0.5);
-
-    const bodyTex = "char-body";
-    const headTex = "char-head";
-    const hairTex = "char-hair-base";
-
-    const body = this.add.sprite(0, -14, bodyTex);
-    body.setTint(this.colorFor(appearance.outfitColor));
-    body.setScale(1, 1.1);
-
-    const skin = this.add.sprite(0, -52, headTex);
-    skin.setTint(this.colorFor(appearance.skinTone));
-
-    const hair = this.add.sprite(0, -62, hairTex);
-    hair.setTint(this.colorFor(appearance.hairColor));
-    hair.setScale(1.1, appearance.hairStyle === "puffs" ? 1.4 : 1);
-
-    container.add([shadow, body, skin, hair]);
-
+    const visual = createActorVisual(this, appearance);
+    const { container, parts } = visual;
     return {
       container,
-      parts: { skin, hair, body, shadow },
+      parts,
       pos: { x: 0, y: 0 },
       facing: 1,
       moving: false,
@@ -267,6 +263,7 @@ export class RoomScene extends Phaser.Scene {
   shutdown() {
     this.interaction?.destroy();
     this.ambient?.destroy();
+    this.remoteActors?.destroy();
     this.exitLabelText?.destroy();
   }
 }

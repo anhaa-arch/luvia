@@ -4,6 +4,8 @@ import { BootScene } from "./scenes/BootScene";
 import { RoomScene } from "./scenes/RoomScene";
 import type { CharacterDraft } from "../../schemas/character";
 import type { SceneServices } from "./types";
+import type { PositionUpdate } from "./systems/NetSyncSystem";
+import { netSync } from "./systems/NetSyncSystem";
 
 export interface LuviaGameHandle {
   /** Switch the active room (e.g. via exits or the map UI). */
@@ -13,11 +15,22 @@ export interface LuviaGameHandle {
   game: Phaser.Game;
 }
 
+export interface MultiplayerHooks {
+  actorId: string;
+  coupleId: string;
+  /** Send a position update on the current room channel. */
+  broadcast: (update: PositionUpdate & { coupleId: string }) => void;
+  /** Subscribe to remote position updates; returns unsubscribe. */
+  onRemote: (handler: (update: PositionUpdate & { coupleId: string }) => void) => () => void;
+}
+
 export interface LuviaGameOptions {
   parent: HTMLElement;
   appearance?: CharacterDraft;
   startRoomKey?: string;
+  actorId?: string;
   services?: SceneServices;
+  multiplayer?: MultiplayerHooks;
 }
 
 export const BOOT_DATA_KEY = "luvia.boot";
@@ -30,6 +43,7 @@ export const BOOT_DATA_KEY = "luvia.boot";
 export function createLuviaGame(options: LuviaGameOptions): LuviaGameHandle {
   const appearance = options.appearance;
   const startRoom = options.startRoomKey ?? "cottage.living-room";
+  const actorId = options.actorId ?? "local";
 
   const services: SceneServices = {
     ...options.services,
@@ -57,16 +71,27 @@ export function createLuviaGame(options: LuviaGameOptions): LuviaGameHandle {
   game.registry.set(BOOT_DATA_KEY, {
     roomKey: startRoom,
     appearance,
+    actorId,
     services,
   });
+
+  // Wire realtime sync when a couple context is provided.
+  if (options.multiplayer) {
+    const mp = options.multiplayer;
+    netSync.attach({
+      broadcast: (u) => mp.broadcast({ ...u, coupleId: mp.coupleId }),
+      subscribe: (handler) => mp.onRemote(handler),
+    });
+  }
 
   const handle: LuviaGameHandle = {
     game,
     gotoRoom(roomKey: string) {
       const roomScene = game.scene.getScene("Room") as RoomScene;
-      roomScene?.scene.restart({ roomKey, appearance, services });
+      roomScene?.scene.restart({ roomKey, appearance, actorId, services });
     },
     destroy() {
+      netSync.detach();
       game.destroy(true);
     },
   };

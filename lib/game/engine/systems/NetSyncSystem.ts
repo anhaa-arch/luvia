@@ -28,10 +28,13 @@ export class NetSyncSystem {
   private lastSent = 0;
   private readonly listeners = new Set<(u: PositionUpdate) => void>();
   private hooks: NetSyncHooks | null = null;
+  private unsubRemote: (() => void) | null = null;
 
   attach(hooks: NetSyncHooks) {
     this.hooks = hooks;
-    hooks.subscribe((u) => this.listeners.forEach((fn) => fn(u)));
+    this.unsubRemote = hooks.subscribe((u) =>
+      this.listeners.forEach((fn) => fn(u)),
+    );
   }
 
   onRemote(handler: (u: PositionUpdate) => void): () => void {
@@ -49,6 +52,8 @@ export class NetSyncSystem {
 
   detach() {
     this.hooks = null;
+    this.unsubRemote?.();
+    this.unsubRemote = null;
     this.listeners.clear();
   }
 }

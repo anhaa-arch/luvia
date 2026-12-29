@@ -23,11 +23,17 @@ export class BootScene extends Phaser.Scene {
       this.makeFurnitureTexture(entry.key, entry.textureKey);
     }
     const boot = this.game.registry.get(BOOT_DATA_KEY) as
-      | { roomKey?: string; appearance?: CharacterDraft; services?: SceneServices }
+      | {
+          roomKey?: string;
+          appearance?: CharacterDraft;
+          actorId?: string;
+          services?: SceneServices;
+        }
       | undefined;
     this.scene.start("Room", {
       roomKey: boot?.roomKey ?? "cottage.living-room",
       appearance: boot?.appearance,
+      actorId: boot?.actorId,
       services: boot?.services,
     });
   }
