@@ -28,7 +28,10 @@ test.describe("LUVIA shell", () => {
 
   test("couple page renders invite flows", async ({ page }) => {
     await page.goto("/couple");
-    await expect(page.getByRole("heading", { name: /Find your person|Your world is ready/ })).toBeVisible();
+    await expect(
+      page.getByRole("heading", { name: /Create your world|Invite your partner|Your world is ready/ }),
+    ).toBeVisible();
+    await expect(page.getByPlaceholder("ABCDEFGH")).toHaveCount(0);
   });
 
   test("play page offers guest peek without session", async ({ page }) => {

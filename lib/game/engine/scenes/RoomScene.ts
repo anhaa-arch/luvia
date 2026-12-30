@@ -1,5 +1,6 @@
 import * as Phaser from "phaser";
 import { GAME_VIEWPORT, PLAYER } from "../../config";
+import { hitsAnyRect, rectFromAnchor, type Rect } from "../collision";
 import { GAME_PALETTES, CHARACTER_COLORS } from "../../palette";
 import type { CharacterDraft } from "../../../schemas/character";
 import { getRoom } from "../../rooms/registry";
@@ -49,6 +50,7 @@ export class RoomScene extends Phaser.Scene {
   private lastPosSend = 0;
   private actorId = "local";
   private remoteActors: RemoteActorSystem | null = null;
+  private obstacleRects: Rect[] = [];
 
   constructor() {
     super("Room");
@@ -94,6 +96,9 @@ export class RoomScene extends Phaser.Scene {
     this.furniture = this.room.furniture.map((placement) =>
       this.placeFurniture(placement),
     );
+    this.obstacleRects = this.furniture
+      .filter((f) => f.blocking && f.layer !== "wall")
+      .map((f) => rectFromAnchor(f.x, f.y, f.footprint, f.anchor));
     this.roomContainer.add(this.furniture);
 
     // --- Player ---
@@ -103,6 +108,7 @@ export class RoomScene extends Phaser.Scene {
 
     // --- Systems ---
     this.movement = new MovementSystem(this);
+    this.movement.setObstacles(this.obstacleRects);
     this.depthSort = new DepthSortSystem(this, [this.player.container]);
     this.interaction = new InteractionSystem(this, this.room, this.player, this.services);
     this.exit = new ExitSystem(this, this.room, this.player, this.services, (label) => {
@@ -143,6 +149,8 @@ export class RoomScene extends Phaser.Scene {
         x: Phaser.Math.Clamp(world.x, bounds.left, bounds.right),
         y: Phaser.Math.Clamp(world.y, bounds.top, bounds.bottom),
       };
+      // Ignore clicks that land inside blocking furniture.
+      if (hitsAnyRect(clamped.x, clamped.y, PLAYER.radius, this.obstacleRects)) return;
       this.player.moveTarget = clamped;
     });
 
@@ -204,7 +212,7 @@ export class RoomScene extends Phaser.Scene {
     sprite.blocking = entry.blocking;
     sprite.layer = placement.layer ?? entry.defaultLayer;
     sprite.footprint = entry.footprint;
-    sprite.setData("anchor", entry.anchor);
+    sprite.anchor = entry.anchor;
     // (x, y) is the gameplay anchor point; the sprite offsets itself
     // inside the container so the anchor lands correctly.
     sprite.setPosition(placement.x, placement.y);

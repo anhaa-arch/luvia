@@ -48,6 +48,12 @@ export const furniturePlacementSchema = z.object({
 });
 
 export const roomConfigSchema = z.object({
+  /**
+   * Version of this config's shape. v1 = current. DB-persisted configs
+   * carry `rooms.config_version`; the loader migrates forward when a
+   * newer engine meets an older config.
+   */
+  configVersion: z.number().int().min(1).default(1),
   /** Stable registry key, e.g. "cottage.living-room". */
   key: z
     .string()

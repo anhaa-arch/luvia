@@ -1,6 +1,7 @@
 "use client";
 
 import { getSupabaseBrowser } from "@/lib/supabase/client";
+import { Backoff } from "./backoff";
 import type { PositionUpdate } from "../engine/systems/NetSyncSystem";
 import { upsertRemoteActor, markRemoteInteract } from "./remoteStore";
 
@@ -42,6 +43,27 @@ export interface RoomChannelHooks {
 
 const roomChannels = new Map<string, RealtimeChannelLike>();
 let presenceChannel: RealtimeChannelLike | null = null;
+const reconnectTimers = new Map<string, ReturnType<typeof setTimeout>>();
+
+function clearReconnect(key: string) {
+  const t = reconnectTimers.get(key);
+  if (t) clearTimeout(t);
+  reconnectTimers.delete(key);
+}
+
+/** Exponential backoff + jitter before re-subscribing a failed channel. */
+function scheduleReconnect(key: string, backoff: Backoff, reconnect: () => void) {
+  clearReconnect(key);
+  reconnectTimers.set(
+    key,
+    setTimeout(() => {
+      reconnectTimers.delete(key);
+      reconnect();
+    }, backoff.next()),
+  );
+}
+
+const ERROR_STATUSES = new Set(["CHANNEL_ERROR", "TIMED_OUT"]);
 
 // Minimal structural type so we don't fight supabase-js generics.
 interface RealtimeChannelLike {
@@ -64,27 +86,49 @@ export function joinCouplePresence(
   hooks: PresenceHooks,
 ): () => void {
   const supabase = client();
+  const name = `luvia:${coupleId}:presence`;
+  const timerKey = `presence:${coupleId}`;
+  const backoff = new Backoff();
+  let disposed = false;
 
-  const channel = supabase.channel(`luvia:${coupleId}:presence`, {
-    config: { presence: { key: actorId } },
-  }) as unknown as RealtimeChannelLike;
+  const connect = () => {
+    if (disposed) return;
+    // Drop the previous failed channel before re-creating.
+    if (presenceChannel) {
+      void supabase.removeChannel(presenceChannel as never);
+      presenceChannel = null;
+    }
+    const channel = supabase.channel(name, {
+      config: { presence: { key: actorId } },
+    }) as unknown as RealtimeChannelLike;
 
-  channel
-    .on("presence", { event: "sync" }, () => {
-      const state = channel.presenceState() as Record<string, PresenceMeta[]>;
-      hooks.onPresenceSync?.(state);
-    })
-    .subscribe((status: string) => {
-      if (status === "SUBSCRIBED") {
-        void channel.track({ actorId, displayName, at: Date.now() });
-      }
-    });
+    channel
+      .on("presence", { event: "sync" }, () => {
+        const state = channel.presenceState() as Record<string, PresenceMeta[]>;
+        hooks.onPresenceSync?.(state);
+      })
+      .subscribe((status: string) => {
+        if (disposed) return;
+        if (status === "SUBSCRIBED") {
+          backoff.reset();
+          void channel.track({ actorId, displayName, at: Date.now() });
+        } else if (ERROR_STATUSES.has(status)) {
+          scheduleReconnect(timerKey, backoff, connect);
+        }
+      });
 
-  presenceChannel = channel;
+    presenceChannel = channel;
+  };
+
+  connect();
 
   return () => {
-    if (presenceChannel === channel) presenceChannel = null;
-    void supabase.removeChannel(channel as never);
+    disposed = true;
+    clearReconnect(timerKey);
+    if (presenceChannel) {
+      void supabase.removeChannel(presenceChannel as never);
+      presenceChannel = null;
+    }
   };
 }
 
@@ -98,43 +142,67 @@ export function joinRoomChannel(
 ): () => void {
   const supabase = client();
   const name = `luvia:${coupleId}:room:${roomKey}`;
+  const timerKey = `room:${roomKey}`;
+  const backoff = new Backoff();
+  let disposed = false;
 
   leaveRoomChannel(roomKey);
 
-  const channel = supabase.channel(name, {
-    config: { presence: { key: actorId } },
-  }) as unknown as RealtimeChannelLike;
+  const connect = () => {
+    if (disposed) return;
+    // Drop any stale channel for this room before re-creating.
+    const stale = roomChannels.get(roomKey);
+    if (stale) {
+      roomChannels.delete(roomKey);
+      void supabase.removeChannel(stale as never);
+    }
 
-  channel
-    .on("broadcast", { event: "position" }, ({ payload }: { payload: unknown }) => {
-      const update = payload as RemotePositionPayload;
-      if (
-        update.actorId !== actorId &&
-        update.coupleId === coupleId
-      ) {
-        upsertRemoteActor(update);
-        hooks.onRemotePosition?.(update);
-      }
-    })
-    .on("broadcast", { event: "interact" }, ({ payload }: { payload: unknown }) => {
-      const p = payload as { actorId: string; coupleId: string; action: string };
-      if (p.actorId !== actorId && p.coupleId === coupleId) {
-        markRemoteInteract(p.actorId);
-        hooks.onRemoteInteract?.(p.actorId, p.action);
-      }
-    })
-    .subscribe(async (status: string) => {
-      if (status === "SUBSCRIBED") {
-        await channel.track({ actorId, roomKey, appearance, at: Date.now() });
-      }
-    });
+    const channel = supabase.channel(name, {
+      config: { presence: { key: actorId } },
+    }) as unknown as RealtimeChannelLike;
 
-  roomChannels.set(roomKey, channel);
+    channel
+      .on("broadcast", { event: "position" }, ({ payload }: { payload: unknown }) => {
+        const update = payload as RemotePositionPayload;
+        if (
+          update.actorId !== actorId &&
+          update.coupleId === coupleId
+        ) {
+          upsertRemoteActor(update);
+          hooks.onRemotePosition?.(update);
+        }
+      })
+      .on("broadcast", { event: "interact" }, ({ payload }: { payload: unknown }) => {
+        const p = payload as { actorId: string; coupleId: string; action: string };
+        if (p.actorId !== actorId && p.coupleId === coupleId) {
+          markRemoteInteract(p.actorId);
+          hooks.onRemoteInteract?.(p.actorId, p.action);
+        }
+      })
+      .subscribe((status: string) => {
+        if (disposed) return;
+        if (status === "SUBSCRIBED") {
+          backoff.reset();
+          void channel.track({ actorId, roomKey, appearance, at: Date.now() });
+        } else if (ERROR_STATUSES.has(status)) {
+          scheduleReconnect(timerKey, backoff, connect);
+        }
+      });
 
-  return () => leaveRoomChannel(roomKey);
+    roomChannels.set(roomKey, channel);
+  };
+
+  connect();
+
+  return () => {
+    disposed = true;
+    clearReconnect(timerKey);
+    leaveRoomChannel(roomKey);
+  };
 }
 
 export function leaveRoomChannel(roomKey: string) {
+  clearReconnect(`room:${roomKey}`);
   const channel = roomChannels.get(roomKey);
   if (!channel) return;
   roomChannels.delete(roomKey);
@@ -158,6 +226,7 @@ export function broadcastInteract(roomKey: string, action: string, actorId: stri
 }
 
 export function leaveAllChannels() {
+  for (const key of [...reconnectTimers.keys()]) clearReconnect(key);
   for (const key of [...roomChannels.keys()]) leaveRoomChannel(key);
   if (presenceChannel) {
     void client().removeChannel(presenceChannel as never);

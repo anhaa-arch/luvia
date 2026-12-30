@@ -14,7 +14,8 @@ import {
 } from "@/lib/schemas/character";
 import { useAppStore } from "@/lib/stores/appStore";
 import { CHARACTER_COLORS } from "@/lib/game/palette";
-import { saveCharacterDraft } from "@/lib/supabase/rpc";
+import { getPendingInviteCode } from "@/lib/invites/code";
+import { ensureProfile, saveCharacterDraft } from "@/lib/supabase/rpc";
 
 const DEFAULT_DRAFT: CharacterDraft = {
   name: "",
@@ -92,11 +93,13 @@ export default function OnboardingPage() {
     // Persist the draft on the profile so world bootstrap can build the
     // character — best-effort for guests.
     try {
+      await ensureProfile(parsed.data.name);
       await saveCharacterDraft(parsed.data);
     } catch {
       /* guest mode or offline — local draft still applies */
     }
-    router.push("/play");
+    const pendingInvite = getPendingInviteCode();
+    router.push(pendingInvite ? `/couple?code=${encodeURIComponent(pendingInvite)}` : "/play");
   }
 
   return (

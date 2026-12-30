@@ -51,6 +51,7 @@ export interface FurnitureSprite extends Phaser.GameObjects.Container {
   blocking: boolean;
   layer: "wall" | "floor" | "tall";
   footprint: { width: number; height: number };
+  anchor: FurnitureCatalogEntry["anchor"];
 }
 
 export type { RoomConfig, FurnitureCatalogEntry, CharacterDraft };

@@ -1,5 +1,10 @@
 "use client";
 
+import {
+  normalizeInviteCode,
+  safeDisplayName,
+  type InvitePreviewResult,
+} from "@/lib/invites/code";
 import { getSupabaseBrowser } from "./client";
 
 /**
@@ -58,12 +63,75 @@ export const touchLastSeen = () => rpc<void>("touch_last_seen");
 export const ensureWorldBootstrapped = (coupleId: string) =>
   rpc<string>("ensure_world_bootstrapped", { p_couple_id: coupleId });
 
+/**
+ * Idempotently ensures the authenticated user has a row in `luvia.profiles`
+ * before couple creation, invite acceptance, or profile updates.
+ * Uses auth.uid() via the user's JWT and never overwrites an existing name.
+ */
+export async function ensureProfile(fallbackDisplayName?: string): Promise<string> {
+  const supabase = getSupabaseBrowser();
+  const { data: auth, error: authErr } = await supabase.auth.getUser();
+  if (authErr || !auth.user) throw new Error("not authenticated");
+
+  const uid = auth.user.id;
+  const metaName =
+    typeof auth.user.user_metadata?.display_name === "string"
+      ? auth.user.user_metadata.display_name
+      : undefined;
+  const displayName = safeDisplayName(fallbackDisplayName ?? metaName, auth.user.email);
+
+  const { error } = await supabase
+    .from("profiles")
+    .upsert({ id: uid, display_name: displayName }, { onConflict: "id", ignoreDuplicates: true });
+
+  if (error) throw new Error(error.message);
+  return uid;
+}
+
+/**
+ * Fetches a safe, non-sensitive invitation preview from the server route.
+ * Works for both logged-out and authenticated visitors and distinguishes
+ * invalid, expired, accepted, declined, and full states.
+ */
+export async function fetchInvitePreview(rawCode: string): Promise<InvitePreviewResult> {
+  const code = normalizeInviteCode(rawCode);
+  if (!code) return { status: "invalid" };
+
+  const res = await fetch(`/api/invites/preview?code=${encodeURIComponent(code)}`, {
+    method: "GET",
+    cache: "no-store",
+  });
+
+  if (res.ok) {
+    return (await res.json()) as InvitePreviewResult;
+  }
+
+  // Fallback for environments where the server preview key is unavailable
+  // (only possible for authenticated users via the existing RPC).
+  if (res.status === 503) {
+    try {
+      const p = await invitePreview(code);
+      if (!p) return { status: "invalid" };
+      if (p.member_count >= 2) return { status: "full" };
+      return {
+        status: "valid",
+        coupleName: p.couple_name,
+        inviterName: p.inviter_name,
+        memberCount: p.member_count,
+        expiresAt: p.expires_at,
+      };
+    } catch {
+      throw new Error("Unable to load invitation details right now.");
+    }
+  }
+
+  throw new Error("Unable to load invitation details right now.");
+}
+
 /** Persist the onboarding character draft on the caller's profile row. */
 export async function saveCharacterDraft(draft: unknown) {
   const supabase = getSupabaseBrowser();
-  const { data: auth } = await supabase.auth.getUser();
-  const uid = auth.user?.id;
-  if (!uid) throw new Error("not authenticated");
+  const uid = await ensureProfile();
   const { error } = await supabase
     .from("profiles")
     .update({ character_draft: draft })

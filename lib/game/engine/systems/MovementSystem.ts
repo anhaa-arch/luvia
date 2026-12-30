@@ -1,16 +1,18 @@
 import * as Phaser from "phaser";
 import { PLAYER } from "../../config";
+import { hitsAnyRect, type Rect } from "../collision";
 import type { PlayerActor } from "../types";
 
 /**
  * Keyboard (WASD/arrows) + pointer click-to-move.
- * Pure movement: clamps to walk bounds; collision vs. furniture is a
- * Phase 01 concern (catalog entries already declare `blocking`).
+ * Clamps to walk bounds and collides (axis-separated, so the player
+ * slides along furniture) against `blocking` catalog footprints.
  */
 export class MovementSystem {
   private cursors: Phaser.Types.Input.Keyboard.CursorKeys;
   private wasd: Record<string, Phaser.Input.Keyboard.Key>;
   private eKey: Phaser.Input.Keyboard.Key;
+  private obstacles: readonly Rect[] = [];
 
   constructor(private scene: Phaser.Scene) {
     const kb = scene.input.keyboard;
@@ -22,6 +24,15 @@ export class MovementSystem {
 
   get interactPressed(): boolean {
     return Phaser.Input.Keyboard.JustDown(this.eKey);
+  }
+
+  /** Blocking furniture footprints for the current room (set by RoomScene). */
+  setObstacles(rects: readonly Rect[]) {
+    this.obstacles = rects;
+  }
+
+  private hitsObstacle(x: number, y: number): boolean {
+    return hitsAnyRect(x, y, PLAYER.radius, this.obstacles);
   }
 
   update(player: PlayerActor, bounds: Phaser.Geom.Rectangle, dt: number) {
@@ -62,16 +73,19 @@ export class MovementSystem {
     if (!player.moving) return;
 
     const speed = PLAYER.speed;
-    player.pos.x = Phaser.Math.Clamp(
-      player.pos.x + dx * speed * dt,
-      bounds.left,
-      bounds.right,
-    );
-    player.pos.y = Phaser.Math.Clamp(
-      player.pos.y + dy * speed * dt,
-      bounds.top,
-      bounds.bottom,
-    );
+    const stepX = dx * speed * dt;
+    const stepY = dy * speed * dt;
+
+    // Axis-separated collision: try X, then Y — the player slides along
+    // furniture instead of sticking to it.
+    const nextX = Phaser.Math.Clamp(player.pos.x + stepX, bounds.left, bounds.right);
+    if (!this.hitsObstacle(nextX, player.pos.y)) {
+      player.pos.x = nextX;
+    }
+    const nextY = Phaser.Math.Clamp(player.pos.y + stepY, bounds.top, bounds.bottom);
+    if (!this.hitsObstacle(player.pos.x, nextY)) {
+      player.pos.y = nextY;
+    }
 
     player.container.setPosition(player.pos.x, player.pos.y);
     if (dx !== 0) {
